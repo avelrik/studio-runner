@@ -10,13 +10,19 @@ on:
         required: true
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   signin:
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
+      - name: Cache the Studio installer
+        uses: actions/cache@v4
+        with:
+          path: C:\studio\RobloxStudioInstaller.exe
+          key: roblox-studio-installer-v1
+
       - name: Install and launch Studio
         shell: pwsh
         env:
@@ -27,8 +33,12 @@ jobs:
           New-Item -ItemType Directory -Force -Path shots | Out-Null
           Add-Type -AssemblyName System.Windows.Forms
           Add-Type -AssemblyName System.Drawing
-          $inst = Join-Path $env:RUNNER_TEMP 'RobloxStudioInstaller.exe'
-          Invoke-WebRequest -Uri 'https://setup.rbxcdn.com/RobloxStudioInstaller.exe' -OutFile $inst -TimeoutSec 600
+          $inst = 'C:\studio\RobloxStudioInstaller.exe'
+          New-Item -ItemType Directory -Force -Path 'C:\studio' | Out-Null
+          if (-not (Test-Path $inst)) {
+            Invoke-WebRequest -Uri 'https://setup.rbxcdn.com/RobloxStudioInstaller.exe' -OutFile $inst -TimeoutSec 600
+          }
+          Write-Host ("installer bytes " + (Get-Item $inst).Length)
           $ip = Start-Process -FilePath $inst -PassThru
           $ip.WaitForExit(600000) | Out-Null
           for ($i = 1; $i -le 24; $i++) {
@@ -103,7 +113,9 @@ jobs:
             return $false
           }
           Dump "before"
-          if (ClickByName '^(Sign in|Sign In|Log in|Log In)$') { Start-Sleep -Seconds 8 }
+          $clicked = ClickByName '^Sign in$'
+          if (-not $clicked) { $clicked = ClickByName '^(Log In|Log in)$' }
+          if ($clicked) { Start-Sleep -Seconds 10 }
           Shot "02-after-signin-click"
           Dump "after-signin-click"
           $edits = @()
@@ -134,6 +146,17 @@ jobs:
             Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { Write-Host ("t=" + ($i*10) + " win " + $_.ProcessName + " :: " + $_.MainWindowTitle) }
           }
           Dump "final"
+
+      - name: Commit the pictures into the repo
+        if: always()
+        shell: pwsh
+        run: |
+          Get-ChildItem shots | ForEach-Object { Write-Host ("file " + $_.Name + " " + $_.Length) }
+          git config user.email "runner@studio-runner"
+          git config user.name "studio-runner"
+          git add shots
+          git commit -m "studio-pw screenshots" 2>&1 | Out-String | Write-Host
+          git push 2>&1 | Out-String | Write-Host
 
       - name: Keep the pictures
         if: always()
