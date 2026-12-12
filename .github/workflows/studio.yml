@@ -24,14 +24,13 @@ jobs:
           $ip = Start-Process -FilePath $inst -PassThru
           $ip.WaitForExit(600000) | Out-Null
           Write-Host ("installer exited: {0} code {1}" -f $ip.HasExited, $ip.ExitCode)
-          Get-Process RobloxStudioBeta -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-          Start-Sleep -Seconds 5
-          $newest = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Roblox\Versions') -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-          if (-not $newest) { Write-Host "NO VERSIONS FOLDER"; return }
-          $exe = Join-Path $newest.FullName 'RobloxStudioBeta.exe'
-          Write-Host ("version {0} exe present {1}" -f $newest.Name, (Test-Path $exe))
-          $p = Start-Process -FilePath $exe -WorkingDirectory $newest.FullName -PassThru
-          Write-Host ("launched pid {0}" -f $p.Id)
+          for ($i = 1; $i -le 24; $i++) {
+            Start-Sleep -Seconds 5
+            $s = Get-Process RobloxStudioBeta -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($s) { Write-Host ("studio running pid {0} path {1}" -f $s.Id, $s.Path); break }
+          }
+          Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Roblox') -ErrorAction SilentlyContinue | ForEach-Object { Write-Host ("roblox-dir " + $_.Name) }
+          Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { Write-Host ("win " + $_.ProcessName + " :: " + $_.MainWindowTitle) }
           Get-Date -Format o | Set-Content -Path launched-at.txt
 
       - name: Catch the quick sign-in code
@@ -191,6 +190,14 @@ jobs:
               }
             }
           }
+          $rb = Join-Path $env:LOCALAPPDATA 'Roblox'
+          New-Item -ItemType Directory -Force -Path sess | Out-Null
+          Get-ChildItem $rb -ErrorAction SilentlyContinue | ForEach-Object { Write-Host ("roblox-top " + $_.Name) }
+          foreach ($sub in @('LocalStorage','logs','RobloxCookies.dat','appStorage.json','rbxPublish.json')) {
+            $src = Join-Path $rb $sub
+            if (Test-Path $src) { Copy-Item $src -Destination (Join-Path $PWD 'sess') -Recurse -Force -ErrorAction SilentlyContinue; Write-Host ("sess saved " + $sub) }
+          }
+          Get-ChildItem (Join-Path $PWD 'sess') -Recurse -ErrorAction SilentlyContinue | ForEach-Object { Write-Host ("sess-file " + $_.FullName.Replace($PWD.Path,'') + " " + $_.Length) }
           Write-Host "== final window list"
           Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { Write-Host ("win " + $_.ProcessName + " :: " + $_.MainWindowTitle) }
 
@@ -201,6 +208,7 @@ jobs:
           name: hold
           path: |
             codes.txt
+            sess
             shots/hold-*.png
             shots/changed-*.png
             shots/qr-*.png
@@ -233,8 +241,11 @@ jobs:
           $ip = Start-Process -FilePath $inst -PassThru
           $ip.WaitForExit(600000) | Out-Null
           Write-Host ("installer exited: {0}" -f $ip.HasExited)
-          Get-Process RobloxStudioBeta -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-          Start-Sleep -Seconds 5
+          for ($i = 1; $i -le 24; $i++) {
+            Start-Sleep -Seconds 5
+            $s = Get-Process RobloxStudioBeta -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($s) { Write-Host ("studio running pid {0} path {1}" -f $s.Id, $s.Path); break }
+          }
           $lines = @(
             '<roblox version="4">',
             '  <Item class="Workspace" referent="RBX0">',
@@ -252,10 +263,13 @@ jobs:
           $place = Join-Path $PWD 'local.rbxlx'
           Set-Content -Path $place -Value $lines -Encoding ascii
           Write-Host ("place written: " + (Test-Path $place))
-          $newest = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Roblox\Versions') -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-          if (-not $newest) { Write-Host "NO VERSIONS FOLDER"; return }
-          $exe = Join-Path $newest.FullName 'RobloxStudioBeta.exe'
-          $p = Start-Process -FilePath $exe -ArgumentList ('"' + $place + '"') -WorkingDirectory $newest.FullName -PassThru
+          $s = Get-Process RobloxStudioBeta -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $s) { Write-Host "NO STUDIO PROCESS"; return }
+          $exe = $s.Path
+          Write-Host ("studio exe " + $exe)
+          $s | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 6
+          $p = Start-Process -FilePath $exe -ArgumentList ('"' + $place + '"') -PassThru
           Write-Host ("launched pid {0} with the local place" -f $p.Id)
           for ($i = 1; $i -le 24; $i++) {
             Start-Sleep -Seconds 10
