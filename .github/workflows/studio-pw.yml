@@ -1,0 +1,145 @@
+name: studio-pw
+on:
+  workflow_dispatch:
+    inputs:
+      roblox_user:
+        description: Roblox username
+        required: true
+      roblox_pass:
+        description: Roblox password
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  signin:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Install and launch Studio
+        shell: pwsh
+        env:
+          RBXPASS: ${{ inputs.roblox_pass }}
+        run: |
+          Write-Host "::add-mask::$env:RBXPASS"
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force -Path shots | Out-Null
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          $inst = Join-Path $env:RUNNER_TEMP 'RobloxStudioInstaller.exe'
+          Invoke-WebRequest -Uri 'https://setup.rbxcdn.com/RobloxStudioInstaller.exe' -OutFile $inst -TimeoutSec 600
+          $ip = Start-Process -FilePath $inst -PassThru
+          $ip.WaitForExit(600000) | Out-Null
+          for ($i = 1; $i -le 24; $i++) {
+            Start-Sleep -Seconds 5
+            $s = Get-Process RobloxStudioBeta -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($s) { Write-Host ("studio pid " + $s.Id); break }
+          }
+          Start-Sleep -Seconds 25
+
+      - name: Drive the Studio sign-in form
+        shell: pwsh
+        env:
+          RBXUSER: ${{ inputs.roblox_user }}
+          RBXPASS: ${{ inputs.roblox_pass }}
+        run: |
+          Write-Host "::add-mask::$env:RBXPASS"
+          $ErrorActionPreference = 'Continue'
+          Add-Type -AssemblyName UIAutomationClient
+          Add-Type -AssemblyName UIAutomationTypes
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          function Shot([string]$name) {
+            try {
+              $vs = [System.Windows.Forms.SystemInformation]::VirtualScreen
+              $bmp = New-Object System.Drawing.Bitmap($vs.Width, $vs.Height)
+              $g = [System.Drawing.Graphics]::FromImage($bmp)
+              $g.CopyFromScreen($vs.Left, $vs.Top, 0, 0, $bmp.Size)
+              $bmp.Save((Join-Path $PWD ("shots\" + $name + ".png")), [System.Drawing.Imaging.ImageFormat]::Png)
+              $g.Dispose(); $bmp.Dispose()
+              Write-Host ("shot " + $name)
+            } catch { Write-Host ("shot failed: " + $_) }
+          }
+          $AE = [System.Windows.Automation.AutomationElement]
+          $TS = [System.Windows.Automation.TreeScope]
+          $proc = Get-Process RobloxStudioBeta -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $proc) { Write-Host "NO STUDIO PROCESS"; return }
+          $root = $AE::RootElement
+          $cond = New-Object System.Windows.Automation.PropertyCondition($AE::ProcessIdProperty, $proc.Id)
+          $win = $root.FindFirst($TS::Children, $cond)
+          if (-not $win) { Write-Host "NO STUDIO WINDOW"; return }
+          Write-Host ("window name: " + $win.Current.Name)
+          Shot "01-start"
+          function Dump([string]$tag) {
+            $all = $win.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+            Write-Host ("DUMP " + $tag + " count=" + $all.Count)
+            $n = 0
+            foreach ($e in $all) {
+              $n++
+              if ($n -gt 400) { break }
+              try {
+                $ct = $e.Current.ControlType.ProgrammaticName
+                $nm = $e.Current.Name
+                $aid = $e.Current.AutomationId
+                if ($nm -ne "" -or $aid -ne "") { Write-Host ("uia " + $ct + " | " + $nm + " | " + $aid) }
+              } catch { }
+            }
+          }
+          function ClickByName([string]$pattern) {
+            $all = $win.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+            foreach ($e in $all) {
+              try {
+                $nm = $e.Current.Name
+                if ($nm -match $pattern) {
+                  $p = $e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+                  $p.Invoke()
+                  Write-Host ("INVOKED " + $nm)
+                  return $true
+                }
+              } catch { }
+            }
+            Write-Host ("NO MATCH for " + $pattern)
+            return $false
+          }
+          Dump "before"
+          if (ClickByName '^(Sign in|Sign In|Log in|Log In)$') { Start-Sleep -Seconds 8 }
+          Shot "02-after-signin-click"
+          Dump "after-signin-click"
+          $edits = @()
+          $all = $win.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+          foreach ($e in $all) {
+            try {
+              if ($e.Current.ControlType.ProgrammaticName -eq 'ControlType.Edit') { $edits += $e }
+            } catch { }
+          }
+          Write-Host ("edits found: " + $edits.Count)
+          if ($edits.Count -ge 2) {
+            try {
+              $vp = $edits[0].GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+              $vp.SetValue($env:RBXUSER)
+              Write-Host "username set"
+            } catch { Write-Host ("username set failed: " + $_) }
+            try {
+              $vp2 = $edits[1].GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+              $vp2.SetValue($env:RBXPASS)
+              Write-Host "password set"
+            } catch { Write-Host ("password set failed: " + $_) }
+            Start-Sleep -Seconds 2
+            ClickByName '^(Sign in|Sign In|Log In|Log in|Continue|Next)$' | Out-Null
+          }
+          for ($i = 1; $i -le 12; $i++) {
+            Start-Sleep -Seconds 10
+            Shot ("10-wait-" + $i)
+            Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { Write-Host ("t=" + ($i*10) + " win " + $_.ProcessName + " :: " + $_.MainWindowTitle) }
+          }
+          Dump "final"
+
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pw-shots
+          path: shots
+          if-no-files-found: warn
+          retention-days: 7
