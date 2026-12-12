@@ -14,12 +14,12 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
-          Write-Host "== user"; whoami
-          Write-Host "== sessions"; qwinsta
+          whoami
+          qwinsta
           Add-Type -AssemblyName System.Windows.Forms
           $vs = [System.Windows.Forms.SystemInformation]::VirtualScreen
-          Write-Host ("virtualscreen {0}x{1} at {2},{3}" -f $vs.Width, $vs.Height, $vs.Left, $vs.Top)
-          Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion,VideoModeDescription | Format-List
+          Write-Host ("virtualscreen {0}x{1}" -f $vs.Width, $vs.Height)
+          Get-CimInstance Win32_VideoController | Select-Object Name,VideoModeDescription | Format-List
           Get-CimInstance Win32_ComputerSystem | Select-Object TotalPhysicalMemory,NumberOfLogicalProcessors | Format-List
           (Get-CimInstance Win32_OperatingSystem).Caption
 
@@ -30,6 +30,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path shots | Out-Null
           Add-Type -AssemblyName System.Windows.Forms
           Add-Type -AssemblyName System.Drawing
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
           function Shot([string]$name) {
             try {
               $vs = [System.Windows.Forms.SystemInformation]::VirtualScreen
@@ -45,6 +46,18 @@ jobs:
             $w = Get-Process | Where-Object { $_.MainWindowTitle } | Select-Object ProcessName,Id,MainWindowTitle
             if ($w) { $w | Format-Table -AutoSize | Out-String | Write-Host } else { Write-Host "(no window with a title)" }
           }
+          function UnzipInto([string]$zipPath, [string]$target) {
+            $z = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+            foreach ($e in $z.Entries) {
+              $rel = $e.FullName -replace '\\','/'
+              $dest = Join-Path $target $rel
+              if ($e.Name -eq '') { New-Item -ItemType Directory -Force -Path $dest | Out-Null; continue }
+              $parent = Split-Path -Parent $dest
+              if ($parent) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
+              [System.IO.Compression.ZipFileExtensions]::ExtractToFile($e, $dest, $true)
+            }
+            $z.Dispose()
+          }
           Shot "00-desktop-before"
 
           $ver = Invoke-RestMethod -Uri 'https://clientsettingscdn.roblox.com/v2/client-version/WindowsStudio64' -TimeoutSec 60
@@ -55,88 +68,54 @@ jobs:
           $pkgDir = Join-Path $env:RUNNER_TEMP 'pkgs'
           New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null
 
-          Write-Host "== package manifest"
           $man = (Invoke-WebRequest -Uri "https://setup.rbxcdn.com/$name-rbxPkgManifest.txt" -TimeoutSec 60).Content -split "`n"
           $man = $man | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' }
           $pkgs = @()
           for ($i = 1; $i + 3 -lt $man.Count; $i += 4) { $pkgs += $man[$i] }
-          Write-Host ("packages: {0}" -f ($pkgs -join ', '))
+          Write-Host ("packages: {0}" -f $pkgs.Count)
 
           $failed = @()
           foreach ($pkg in $pkgs) {
             $out = Join-Path $pkgDir $pkg
             try {
               Invoke-WebRequest -Uri "https://setup.rbxcdn.com/$name-$pkg" -OutFile $out -TimeoutSec 600
-              tar -xf $out -C $dir
-              Write-Host ("ok {0} {1:N1} MB tar exit {2}" -f $pkg, ((Get-Item $out).Length/1MB), $LASTEXITCODE)
+              UnzipInto $out $dir
+              Write-Host ("ok {0}" -f $pkg)
             } catch {
               Write-Host ("FAILED {0}: {1}" -f $pkg, $_)
               $failed += $pkg
             }
           }
           Write-Host ("failed packages: {0}" -f ($(if ($failed) { $failed -join ', ' } else { 'none' })))
-          Write-Host ("dll count in version folder: {0}" -f (Get-ChildItem $dir -Filter *.dll | Measure-Object).Count)
-          foreach ($must in @('RobloxStudioBeta.exe','mimalloc.dll','mimalloc-redirect.dll','Libraries\mimalloc.dll')) {
+          foreach ($must in @('RobloxStudioBeta.exe','mimalloc.dll','Qt5\platforms\qwindows.dll','Qt5\styles\qwindowsvistastyle.dll')) {
             Write-Host ("present {0}: {1}" -f $must, (Test-Path (Join-Path $dir $must)))
           }
-          Get-ChildItem $dir -Filter *.dll | Select-Object -First 12 Name,Length | Format-Table -AutoSize | Out-String | Write-Host
+          Get-ChildItem $dir | Select-Object Mode,Name | Format-Table -AutoSize | Out-String | Write-Host
 
+          $env:QT_PLUGIN_PATH = Join-Path $dir 'Qt5'
+          $env:QT_QPA_PLATFORM_PLUGIN_PATH = Join-Path $dir 'Qt5\platforms'
           $exe = Join-Path $dir 'RobloxStudioBeta.exe'
           Write-Host "== launching $exe"
           $p = Start-Process -FilePath $exe -WorkingDirectory $dir -PassThru
           Write-Host ("started pid {0}" -f $p.Id)
 
-          for ($i = 1; $i -le 12; $i++) {
+          for ($i = 1; $i -le 8; $i++) {
             Start-Sleep -Seconds 15
             $live = Get-Process -Name RobloxStudioBeta -ErrorAction SilentlyContinue
-            $exited = $p.HasExited
-            Write-Host ("== t+{0}s studio processes: {1} exited: {2}" -f ($i*15), ($(if ($live) { ($live | Measure-Object).Count } else { 0 })), $exited)
-            if ($exited) { Write-Host ("exit code: {0}" -f $p.ExitCode) }
+            Write-Host ("== t+{0}s studio processes: {1} exited: {2}" -f ($i*15), ($(if ($live) { ($live | Measure-Object).Count } else { 0 })), $p.HasExited)
+            if ($p.HasExited) { Write-Host ("exit code: {0}" -f $p.ExitCode) }
             DumpWindows
             Shot ("1{0}-studio-{1}s" -f $i, ($i*15))
-            if (-not $exited -and $i -ge 6) { break }
           }
 
           Write-Host "== studio logs"
           $logs = Join-Path $env:LOCALAPPDATA 'Roblox\logs'
           if (Test-Path $logs) {
-            Get-ChildItem $logs | Select-Object Name,Length,LastWriteTime | Format-Table -AutoSize | Out-String | Write-Host
             Get-ChildItem $logs -Filter '*.log' | Sort-Object LastWriteTime -Descending | Select-Object -First 1 | ForEach-Object {
               Write-Host ("---- " + $_.FullName)
-              Get-Content $_.FullName -Tail 120 | Write-Host
+              Get-Content $_.FullName -Tail 80 | Write-Host
             }
           } else { Write-Host "no log folder at $logs" }
-
-      - name: Install the Roblox player as well
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Continue'
-          function Shot([string]$name) {
-            try {
-              Add-Type -AssemblyName System.Windows.Forms
-              Add-Type -AssemblyName System.Drawing
-              $vs = [System.Windows.Forms.SystemInformation]::VirtualScreen
-              $bmp = New-Object System.Drawing.Bitmap($vs.Width, $vs.Height)
-              $g = [System.Drawing.Graphics]::FromImage($bmp)
-              $g.CopyFromScreen($vs.Left, $vs.Top, 0, 0, $bmp.Size)
-              $bmp.Save((Join-Path $PWD "shots\$name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
-              $g.Dispose(); $bmp.Dispose()
-              Write-Host ("captured {0}" -f $name)
-            } catch { Write-Host "capture failed: $_" }
-          }
-          $pv = Invoke-RestMethod -Uri 'https://clientsettingscdn.roblox.com/v2/client-version/WindowsPlayer' -TimeoutSec 60
-          $pv | ConvertTo-Json -Depth 5 | Write-Host
-          $purl = "https://setup.rbxcdn.com/$($pv.clientVersionUpload)-RobloxPlayerInstaller.exe"
-          $pi = Join-Path $env:RUNNER_TEMP 'RobloxPlayerInstaller.exe'
-          Invoke-WebRequest -Uri $purl -OutFile $pi -TimeoutSec 900
-          Start-Process -FilePath $pi -PassThru | Out-Null
-          for ($i = 1; $i -le 3; $i++) {
-            Start-Sleep -Seconds 10
-            Get-Process | Where-Object { $_.MainWindowTitle } | Select-Object ProcessName,MainWindowTitle | Format-Table -AutoSize | Out-String | Write-Host
-            Shot ("2{0}-player-{1}s" -f $i, ($i*10))
-          }
-          Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Roblox\Versions') -ErrorAction SilentlyContinue | Select-Object Name | Format-Table -AutoSize | Out-String | Write-Host
-          Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Roblox\Versions') -Recurse -Filter 'RobloxPlayerBeta.exe' -ErrorAction SilentlyContinue | Select-Object FullName | Format-Table -AutoSize | Out-String | Write-Host
 
       - name: Keep the pictures
         if: always()
