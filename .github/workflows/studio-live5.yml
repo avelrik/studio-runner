@@ -1,0 +1,86 @@
+name: studio-live5
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: windows-latest
+    timeout-minutes: 350
+    steps:
+      - name: Install and launch Studio
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force -Path 'C:\studio' | Out-Null
+          $inst = 'C:\studio\RobloxStudioInstaller.exe'
+          if (-not (Test-Path $inst)) { Invoke-WebRequest -Uri 'https://setup.rbxcdn.com/RobloxStudioInstaller.exe' -OutFile $inst -TimeoutSec 600 }
+          Write-Host ("installer bytes " + (Get-Item $inst).Length)
+          $ip = Start-Process -FilePath $inst -PassThru
+          $ip.WaitForExit(600000) | Out-Null
+          for ($i = 1; $i -le 24; $i++) {
+            Start-Sleep -Seconds 5
+            $s = Get-Process RobloxStudioBeta -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($s) { Write-Host ("studio pid " + $s.Id); break }
+          }
+      - name: Serve with supervisor
+        shell: pwsh
+        env:
+          ACCESS_CODE: ${{ secrets.STUDIO_ACCESS_CODE }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force -Path 'C:\srv' | Out-Null
+          if (-not $env:ACCESS_CODE) { Write-Host 'NO ACCESS CODE SECRET'; exit 1 }
+          try { Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/avelrik/studio-runner/main/.github/workflows/server2.py' -OutFile 'C:\srv\server2.py' -TimeoutSec 120 } catch { Write-Host ("SERVER DOWNLOAD FAILED " + $_.Exception.Message) }
+          $b64 = 'cGFyYW0oW3N0cmluZ10kYWN0aW9uLCBbc3RyaW5nXSRhLCBbc3RyaW5nXSRiKQpBZGQtVHlwZSAtTmFtZXNwYWNlIFcgLU5hbWUgVSAtTWVtYmVyRGVmaW5pdGlvbiBAJwpbRGxsSW1wb3J0KCJ1c2VyMzIuZGxsIildIHB1YmxpYyBzdGF0aWMgZXh0ZXJuIGJvb2wgU2V0Q3Vyc29yUG9zKGludCBYLCBpbnQgWSk7CltEbGxJbXBvcnQoInVzZXIzMi5kbGwiKV0gcHVibGljIHN0YXRpYyBleHRlcm4gdm9pZCBtb3VzZV9ldmVudCh1aW50IGYsIHVpbnQgZHgsIHVpbnQgZHksIHVpbnQgZCwgaW50IGUpOwpbRGxsSW1wb3J0KCJ1c2VyMzIuZGxsIildIHB1YmxpYyBzdGF0aWMgZXh0ZXJuIHZvaWQga2V5YmRfZXZlbnQoYnl0ZSB2aywgYnl0ZSBzY2FuLCB1aW50IGYsIGludCBleHRyYSk7CidACiRLVSA9IDB4MDAwMgppZiAoJGFjdGlvbiAtZXEgJ2NsaWNrJykgewogIFtXLlVdOjpTZXRDdXJzb3JQb3MoW2ludF0kYSwgW2ludF0kYikgfCBPdXQtTnVsbAogIFN0YXJ0LVNsZWVwIC1NaWxsaXNlY29uZHMgODAKICBbVy5VXTo6bW91c2VfZXZlbnQoMHgwMDAyLDAsMCwwLDApCiAgW1cuVV06Om1vdXNlX2V2ZW50KDB4MDAwNCwwLDAsMCwwKQp9IGVsc2VpZiAoJGFjdGlvbiAtZXEgJ3R5cGUnKSB7CiAgZm9yZWFjaCAoJGNoIGluICRhLlRvQ2hhckFycmF5KCkpIHsKICAgICRjb2RlID0gW2ludF1bY2hhcl0kY2gKICAgIFtXLlVdOjprZXliZF9ldmVudCgwLCBbYnl0ZV0kY29kZSwgMHgwMDA0LCAwKQogICAgW1cuVV06OmtleWJkX2V2ZW50KDAsIFtieXRlXSRjb2RlLCAweDAwMDYsIDApCiAgICBTdGFydC1TbGVlcCAtTWlsbGlzZWNvbmRzIDE1CiAgfQp9IGVsc2VpZiAoJGFjdGlvbiAtZXEgJ2tleScpIHsKICAkdmsgPSBbYnl0ZV1baW50XSRhCiAgW1cuVV06OmtleWJkX2V2ZW50KCR2aywwLDAsMCkKICBbVy5VXTo6a2V5YmRfZXZlbnQoJHZrLDAsJEtVLDApCn0gZWxzZWlmICgkYWN0aW9uIC1lcSAnY2hvcmQnKSB7CiAgJG1vZHMgPSBAKCkKICBpZiAoJGEgLW1hdGNoICdjdHJsJykgeyAkbW9kcyArPSAweDExIH0KICBpZiAoJGEgLW1hdGNoICdzaGlmdCcpIHsgJG1vZHMgKz0gMHgxMCB9CiAgaWYgKCRhIC1tYXRjaCAnYWx0JykgeyAkbW9kcyArPSAweDEyIH0KICBpZiAoJGEgLW1hdGNoICd3aW4nKSB7ICRtb2RzICs9IDB4NUIgfQogIGZvcmVhY2ggKCRtIGluICRtb2RzKSB7IFtXLlVdOjprZXliZF9ldmVudChbYnl0ZV0kbSwwLDAsMCk7IFN0YXJ0LVNsZWVwIC1NaWxsaXNlY29uZHMgNDAgfQogIFN0YXJ0LVNsZWVwIC1NaWxsaXNlY29uZHMgNjAKICAkdmsgPSBbYnl0ZV1baW50XSRiCiAgW1cuVV06OmtleWJkX2V2ZW50KCR2aywwLDAsMCkKICBbVy5VXTo6a2V5YmRfZXZlbnQoJHZrLDAsJEtVLDApCiAgU3RhcnQtU2xlZXAgLU1pbGxpc2Vjb25kcyA0MAogIGZvcmVhY2ggKCRtIGluICRtb2RzKSB7IFtXLlVdOjprZXliZF9ldmVudChbYnl0ZV0kbSwwLCRLVSwwKSB9Cn0gZWxzZWlmICgkYWN0aW9uIC1lcSAncGFzdGUnKSB7CiAgU2V0LUNsaXBib2FyZCAtVmFsdWUgJGEKICBTdGFydC1TbGVlcCAtTWlsbGlzZWNvbmRzIDIwMAogIFtXLlVdOjprZXliZF9ldmVudCgweDExLDAsMCwwKTsgU3RhcnQtU2xlZXAgLU1pbGxpc2Vjb25kcyA1MAogIFtXLlVdOjprZXliZF9ldmVudCgweDU2LDAsMCwwKTsgW1cuVV06OmtleWJkX2V2ZW50KDB4NTYsMCwkS1UsMCkKICBTdGFydC1TbGVlcCAtTWlsbGlzZWNvbmRzIDUwCiAgW1cuVV06OmtleWJkX2V2ZW50KDB4MTEsMCwkS1UsMCkKfQo='
+          [IO.File]::WriteAllBytes('C:\srv\input.ps1', [Convert]::FromBase64String($b64))
+          try { Invoke-WebRequest -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile 'C:\srv\cloudflared.exe' -TimeoutSec 300 } catch { Write-Host ("CF DOWNLOAD FAILED " + $_.Exception.Message) }
+          Write-Host ("server2.py bytes " + (Get-Item 'C:\srv\server2.py').Length + " input.ps1 bytes " + (Get-Item 'C:\srv\input.ps1').Length)
+          function Start-Srv {
+            Get-Process python -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Sleep -Seconds 1
+            Start-Process -FilePath 'python' -ArgumentList 'C:\srv\server2.py' -WindowStyle Hidden -RedirectStandardError 'C:\srv\err.txt' -RedirectStandardOutput 'C:\srv\out.txt'
+          }
+          function Start-Cf {
+            Get-Process cloudflared -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Sleep -Seconds 1
+            Remove-Item 'C:\srv\cf.txt' -ErrorAction SilentlyContinue
+            Start-Process -FilePath 'C:\srv\cloudflared.exe' -ArgumentList 'tunnel','--url','http://localhost:8080','--no-autoupdate' -WindowStyle Hidden -RedirectStandardError 'C:\srv\cf.txt' -RedirectStandardOutput 'C:\srv\cf.out.txt'
+          }
+          function Get-CfUrl {
+            for ($i = 1; $i -le 60; $i++) {
+              Start-Sleep -Seconds 3
+              if (Test-Path 'C:\srv\cf.txt') {
+                $t = Get-Content 'C:\srv\cf.txt' -Raw
+                $m = [regex]::Match($t, 'https://[a-z0-9-]+\.trycloudflare\.com')
+                if ($m.Success) { return $m.Value }
+              }
+            }
+            return ''
+          }
+          Start-Srv
+          Start-Sleep -Seconds 6
+          Start-Cf
+          $url = Get-CfUrl
+          Write-Host ("LIVEURL " + $url)
+          for ($k = 1; $k -le 900; $k++) {
+            $ok = $false
+            try {
+              $r = Invoke-WebRequest -Uri ('http://127.0.0.1:8080/?k=' + $env:ACCESS_CODE) -TimeoutSec 10 -UseBasicParsing
+              if ($r.StatusCode -eq 200) { $ok = $true }
+            } catch { $ok = $false }
+            if (-not $ok) { Write-Host ("SERVER DOWN " + (Get-Date -Format 'HH:mm:ss')); Start-Srv }
+            if (-not (Get-Process cloudflared -ErrorAction SilentlyContinue)) {
+              Write-Host ("TUNNEL DOWN " + (Get-Date -Format 'HH:mm:ss'))
+              Start-Cf
+              $u = Get-CfUrl
+              if ($u -ne '') { Write-Host ("LIVEURL " + $u) }
+            }
+            $st = Get-Process RobloxStudioBeta -ErrorAction SilentlyContinue
+            $stu = 'gone'
+            if ($st) { $stu = 'up' }
+            Write-Host ("tick " + (Get-Date -Format 'HH:mm:ss') + " server " + $ok + " studio " + $stu)
+            Start-Sleep -Seconds 30
+          }
