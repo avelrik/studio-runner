@@ -14,6 +14,9 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+
       - name: Cache the Studio installer
         uses: actions/cache@v4
         with:
@@ -110,11 +113,17 @@ jobs:
             return $false
           }
           Dump "before"
-          $clicked = ClickByName '^Sign in$'
-          if (-not $clicked) { $clicked = ClickByName '^(Log In|Log in)$' }
-          if ($clicked) { Start-Sleep -Seconds 10 }
+          $clicked = $false
+          for ($k = 1; $k -le 40; $k++) {
+            $clicked = ClickByName '^Sign in$'
+            if (-not $clicked) { $clicked = ClickByName '^(Log In|Log in)$' }
+            if ($clicked) { Write-Host ("panel ready at try " + $k); break }
+            Write-Host ("waiting for the sign-in panel, try " + $k)
+            Start-Sleep -Seconds 5
+          }
           Shot "02-after-signin-click"
           Dump "after-signin-click"
+          if ($clicked) { Start-Sleep -Seconds 10 }
           $edits = @()
           $all = $win.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
           foreach ($e in $all) {
