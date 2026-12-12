@@ -1,0 +1,132 @@
+name: studio-live4
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: windows-latest
+    timeout-minutes: 350
+    steps:
+      - name: Install and launch Studio
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force -Path 'C:\studio' | Out-Null
+          $inst = 'C:\studio\RobloxStudioInstaller.exe'
+          if (-not (Test-Path $inst)) { Invoke-WebRequest -Uri 'https://setup.rbxcdn.com/RobloxStudioInstaller.exe' -OutFile $inst -TimeoutSec 600 }
+          Write-Host ("installer bytes " + (Get-Item $inst).Length)
+          $ip = Start-Process -FilePath $inst -PassThru
+          $ip.WaitForExit(600000) | Out-Null
+          for ($i = 1; $i -le 24; $i++) {
+            Start-Sleep -Seconds 5
+            $s = Get-Process RobloxStudioBeta -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($s) { Write-Host ("studio pid " + $s.Id); break }
+          }
+      - name: Serve with supervisor
+        shell: pwsh
+        env:
+          ACCESS_CODE: ${{ secrets.STUDIO_ACCESS_CODE }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force -Path 'C:\srv' | Out-Null
+          if (-not $env:ACCESS_CODE) { Write-Host 'NO ACCESS CODE SECRET'; exit 1 }
+          Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/avelrik/studio-runner/main/.github/workflows/server2.py' -OutFile 'C:\srv\server2.py' -TimeoutSec 120
+          Invoke-WebRequest -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile 'C:\srv\cloudflared.exe' -TimeoutSec 300
+          Write-Host ("server2.py bytes " + (Get-Item 'C:\srv\server2.py').Length)
+          $inp = @'
+          param([string]$action, [string]$a, [string]$b)
+          Add-Type -Namespace W -Name U -MemberDefinition @'
+          [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
+          [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, int e);
+          [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint f, int extra);
+          '@
+          $KU = 0x0002
+          if ($action -eq 'click') {
+            [W.U]::SetCursorPos([int]$a, [int]$b) | Out-Null
+            Start-Sleep -Milliseconds 80
+            [W.U]::mouse_event(0x0002,0,0,0,0)
+            [W.U]::mouse_event(0x0004,0,0,0,0)
+          } elseif ($action -eq 'type') {
+            foreach ($ch in $a.ToCharArray()) {
+              $code = [int][char]$ch
+              [W.U]::keybd_event(0, [byte]$code, 0x0004, 0)
+              [W.U]::keybd_event(0, [byte]$code, 0x0006, 0)
+              Start-Sleep -Milliseconds 15
+            }
+          } elseif ($action -eq 'key') {
+            $vk = [byte][int]$a
+            [W.U]::keybd_event($vk,0,0,0)
+            [W.U]::keybd_event($vk,0,$KU,0)
+          } elseif ($action -eq 'chord') {
+            $mods = @()
+            if ($a -match 'ctrl') { $mods += 0x11 }
+            if ($a -match 'shift') { $mods += 0x10 }
+            if ($a -match 'alt') { $mods += 0x12 }
+            if ($a -match 'win') { $mods += 0x5B }
+            foreach ($m in $mods) { [W.U]::keybd_event([byte]$m,0,0,0); Start-Sleep -Milliseconds 40 }
+            Start-Sleep -Milliseconds 60
+            $vk = [byte][int]$b
+            [W.U]::keybd_event($vk,0,0,0)
+            [W.U]::keybd_event($vk,0,$KU,0)
+            Start-Sleep -Milliseconds 40
+            foreach ($m in $mods) { [W.U]::keybd_event([byte]$m,0,$KU,0) }
+          } elseif ($action -eq 'paste') {
+            Set-Clipboard -Value $a
+            Start-Sleep -Milliseconds 200
+            [W.U]::keybd_event(0x11,0,0,0); Start-Sleep -Milliseconds 50
+            [W.U]::keybd_event(0x56,0,0,0); [W.U]::keybd_event(0x56,0,$KU,0)
+            Start-Sleep -Milliseconds 50
+            [W.U]::keybd_event(0x11,0,$KU,0)
+          }
+          '@
+          [IO.File]::WriteAllText('C:\srv\input.ps1', $inp)
+          Write-Host ("input.ps1 bytes " + (Get-Item 'C:\srv\input.ps1').Length)
+          function Start-Srv {
+            Get-Process python -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Sleep -Seconds 1
+            Start-Process -FilePath 'python' -ArgumentList 'C:\srv\server2.py' -WindowStyle Hidden -RedirectStandardError 'C:\srv\err.txt' -RedirectStandardOutput 'C:\srv\out.txt'
+          }
+          function Start-Cf {
+            Get-Process cloudflared -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Sleep -Seconds 1
+            Remove-Item 'C:\srv\cf.txt' -ErrorAction SilentlyContinue
+            Start-Process -FilePath 'C:\srv\cloudflared.exe' -ArgumentList 'tunnel','--url','http://localhost:8080','--no-autoupdate' -WindowStyle Hidden -RedirectStandardError 'C:\srv\cf.txt' -RedirectStandardOutput 'C:\srv\cf.out.txt'
+          }
+          function Get-CfUrl {
+            for ($i = 1; $i -le 60; $i++) {
+              Start-Sleep -Seconds 3
+              if (Test-Path 'C:\srv\cf.txt') {
+                $t = Get-Content 'C:\srv\cf.txt' -Raw
+                $m = [regex]::Match($t, 'https://[a-z0-9-]+\.trycloudflare\.com')
+                if ($m.Success) { return $m.Value }
+              }
+            }
+            return ''
+          }
+          Start-Srv
+          Start-Sleep -Seconds 6
+          Start-Cf
+          $url = Get-CfUrl
+          Write-Host ("LIVEURL " + $url)
+          for ($k = 1; $k -le 900; $k++) {
+            $ok = $false
+            try {
+              $r = Invoke-WebRequest -Uri ('http://127.0.0.1:8080/?k=' + $env:ACCESS_CODE) -TimeoutSec 10 -UseBasicParsing
+              if ($r.StatusCode -eq 200) { $ok = $true }
+            } catch { $ok = $false }
+            if (-not $ok) { Write-Host ("SERVER DOWN " + (Get-Date -Format 'HH:mm:ss')); Start-Srv }
+            if (-not (Get-Process cloudflared -ErrorAction SilentlyContinue)) {
+              Write-Host ("TUNNEL DOWN " + (Get-Date -Format 'HH:mm:ss'))
+              Start-Cf
+              $u = Get-CfUrl
+              if ($u -ne '') { Write-Host ("LIVEURL " + $u) }
+            }
+            $st = Get-Process RobloxStudioBeta -ErrorAction SilentlyContinue
+            $stu = 'gone'
+            if ($st) { $stu = 'up' }
+            Write-Host ("tick " + (Get-Date -Format 'HH:mm:ss') + " server " + $ok + " studio " + $stu)
+            Start-Sleep -Seconds 30
+          }
