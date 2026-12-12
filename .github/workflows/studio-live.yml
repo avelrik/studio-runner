@@ -1,0 +1,70 @@
+name: studio-live
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: windows-latest
+    timeout-minutes: 350
+    steps:
+      - name: Install and launch Studio
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force -Path 'C:\studio' | Out-Null
+          $inst = 'C:\studio\RobloxStudioInstaller.exe'
+          if (-not (Test-Path $inst)) {
+            Invoke-WebRequest -Uri 'https://setup.rbxcdn.com/RobloxStudioInstaller.exe' -OutFile $inst -TimeoutSec 600
+          }
+          Write-Host ("installer bytes " + (Get-Item $inst).Length)
+          $ip = Start-Process -FilePath $inst -PassThru
+          $ip.WaitForExit(600000) | Out-Null
+          for ($i = 1; $i -le 24; $i++) {
+            Start-Sleep -Seconds 5
+            $s = Get-Process RobloxStudioBeta -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($s) { Write-Host ("studio pid " + $s.Id); break }
+          }
+
+      - name: Serve the desktop and open a tunnel
+        shell: pwsh
+        env:
+          ACCESS_CODE: ${{ secrets.STUDIO_ACCESS_CODE }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force -Path 'C:\srv' | Out-Null
+          $srv = 'aW1wb3J0IG9zLCB0aHJlYWRpbmcsIHN1YnByb2Nlc3MsIGh0dHAuc2VydmVyLCBzb2NrZXRzZXJ2ZXIsIHVybGxpYi5wYXJzZSwgc3lzLCB0aW1lCkNPREUgPSBvcy5lbnZpcm9uLmdldCgiQUNDRVNTX0NPREUiLCAiIikKU0hPVCA9IHIiQzpcc3J2XHNob3QuanBnIgpiYWQgPSB7Im4iOiAwfQoKSFRNTCA9ICIiIjwhZG9jdHlwZSBodG1sPjxodG1sPjxoZWFkPjxtZXRhIG5hbWU9dmlld3BvcnQgY29udGVudD0id2lkdGg9ZGV2aWNlLXdpZHRoLGluaXRpYWwtc2NhbGU9MSI+Cjx0aXRsZT5zdHVkaW88L3RpdGxlPjxzdHlsZT5ib2R5e21hcmdpbjowO2JhY2tncm91bmQ6IzExMTtjb2xvcjojZWVlO2ZvbnQ6MTZweCBzeXN0ZW0tdWl9CiNze3dpZHRoOjEwMCU7ZGlzcGxheTpibG9ja30jYntwYWRkaW5nOjhweDtkaXNwbGF5OmZsZXg7Z2FwOjZweDtmbGV4LXdyYXA6d3JhcH0KaW5wdXR7ZmxleDoxO2ZvbnQtc2l6ZToxNnB4O3BhZGRpbmc6OHB4fWJ1dHRvbntmb250LXNpemU6MTZweDtwYWRkaW5nOjhweCAxMnB4fTwvc3R5bGU+PC9oZWFkPjxib2R5Pgo8aW1nIGlkPXMgc3JjPSIvc2hvdD9rPV9fS19fIj4KPGRpdiBpZD1iPjxpbnB1dCBpZD10IHBsYWNlaG9sZGVyPSJ0eXBlIGhlcmUiPjxidXR0b24gb25jbGljaz0ic2VuZCgpIj5TZW5kPC9idXR0b24+CjxidXR0b24gb25jbGljaz0ia2V5KDEzKSI+RW50ZXI8L2J1dHRvbj48YnV0dG9uIG9uY2xpY2s9ImtleSg5KSI+VGFiPC9idXR0b24+CjxidXR0b24gb25jbGljaz0ia2V5KDI3KSI+RXNjPC9idXR0b24+PC9kaXY+CjxzY3JpcHQ+CmNvbnN0IEs9Il9fS19fIjsKc2V0SW50ZXJ2YWwoKCk9Pntkb2N1bWVudC5nZXRFbGVtZW50QnlJZCgncycpLnNyYz0iL3Nob3Q/az0iK0srIiZ0PSIrRGF0ZS5ub3coKTt9LDkwMCk7CmZ1bmN0aW9uIHNlbmQoKXtjb25zdCB2PWRvY3VtZW50LmdldEVsZW1lbnRCeUlkKCd0JykudmFsdWU7aWYoIXYpcmV0dXJuOwpmZXRjaCgnL3R5cGU/az0nK0sse21ldGhvZDonUE9TVCcsYm9keTp2fSkudGhlbigoKT0+ZG9jdW1lbnQuZ2V0RWxlbWVudEJ5SWQoJ3QnKS52YWx1ZT0nJyk7fQpmdW5jdGlvbiBrZXkoYyl7ZmV0Y2goJy9rZXk/az0nK0srJyZjPScrYyx7bWV0aG9kOidQT1NUJ30pO30KZG9jdW1lbnQuZ2V0RWxlbWVudEJ5SWQoJ3MnKS5hZGRFdmVudExpc3RlbmVyKCdjbGljaycsZT0+ewogY29uc3QgaT1lLnRhcmdldCxyPWkuZ2V0Qm91bmRpbmdDbGllbnRSZWN0KCk7CiBjb25zdCB4PU1hdGgucm91bmQoKGUuY2xpZW50WC1yLmxlZnQpKmkubmF0dXJhbFdpZHRoL3Iud2lkdGgpOwogY29uc3QgeT1NYXRoLnJvdW5kKChlLmNsaWVudFktci50b3ApKmkubmF0dXJhbEhlaWdodC9yLmhlaWdodCk7CiBmZXRjaCgnL2NsaWNrP2s9JytLKycmeD0nK3grJyZ5PScreSx7bWV0aG9kOidQT1NUJ30pO30pOwo8L3NjcmlwdD48L2JvZHk+PC9odG1sPiIiIgoKZGVmIGNhcF9sb29wKCk6CiAgICBwcyA9IHInJydBZGQtVHlwZSAtQXNzZW1ibHlOYW1lIFN5c3RlbS5XaW5kb3dzLkZvcm1zLFN5c3RlbS5EcmF3aW5nCndoaWxlKCR0cnVlKXsgdHJ5ewogJHZzPVtTeXN0ZW0uV2luZG93cy5Gb3Jtcy5TeXN0ZW1JbmZvcm1hdGlvbl06OlZpcnR1YWxTY3JlZW4KICRiPU5ldy1PYmplY3QgU3lzdGVtLkRyYXdpbmcuQml0bWFwKCR2cy5XaWR0aCwkdnMuSGVpZ2h0KQogJGc9W1N5c3RlbS5EcmF3aW5nLkdyYXBoaWNzXTo6RnJvbUltYWdlKCRiKQogJGcuQ29weUZyb21TY3JlZW4oJHZzLkxlZnQsJHZzLlRvcCwwLDAsJGIuU2l6ZSkKICRlPVtTeXN0ZW0uRHJhd2luZy5JbWFnaW5nLkltYWdlQ29kZWNJbmZvXTo6R2V0SW1hZ2VFbmNvZGVycygpfD97JF8uTWltZVR5cGUgLWVxICdpbWFnZS9qcGVnJ30KICRwPU5ldy1PYmplY3QgU3lzdGVtLkRyYXdpbmcuSW1hZ2luZy5FbmNvZGVyUGFyYW1ldGVycygxKQogJHAuUGFyYW1bMF09TmV3LU9iamVjdCBTeXN0ZW0uRHJhd2luZy5JbWFnaW5nLkVuY29kZXJQYXJhbWV0ZXIoW1N5c3RlbS5EcmF3aW5nLkltYWdpbmcuRW5jb2Rlcl06OlF1YWxpdHksNTUpCiAkYi5TYXZlKCdDOlxzcnZcc2hvdC5qcGcnLCRlLCRwKTsgJGcuRGlzcG9zZSgpOyAkYi5EaXNwb3NlKCkgfWNhdGNoe30KIFN0YXJ0LVNsZWVwIC1NaWxsaXNlY29uZHMgNTAwIH0nJycKICAgIHN1YnByb2Nlc3MuUG9wZW4oWyJwb3dlcnNoZWxsIiwiLU5vUHJvZmlsZSIsIi1XaW5kb3dTdHlsZSIsIkhpZGRlbiIsIi1Db21tYW5kIixwc10pCgpkZWYgaW5wKGFyZ3MpOgogICAgc3VicHJvY2Vzcy5Qb3BlbihbInBvd2Vyc2hlbGwiLCItTm9Qcm9maWxlIiwiLVdpbmRvd1N0eWxlIiwiSGlkZGVuIiwiLUV4ZWN1dGlvblBvbGljeSIsIkJ5cGFzcyIsIi1GaWxlIixyIkM6XHNydlxpbnB1dC5wczEiXSthcmdzKQoKY2xhc3MgSChodHRwLnNlcnZlci5CYXNlSFRUUFJlcXVlc3RIYW5kbGVyKToKICAgIGRlZiBsb2dfbWVzc2FnZShzZWxmLCAqYSk6IHBhc3MKICAgIGRlZiBvayhzZWxmLCBrKToKICAgICAgICBxID0gdXJsbGliLnBhcnNlLnBhcnNlX3FzKHVybGxpYi5wYXJzZS51cmxwYXJzZShzZWxmLnBhdGgpLnF1ZXJ5KQogICAgICAgIGlmIHEuZ2V0KCJrIixbIiJdKVswXSA9PSBDT0RFIGFuZCBDT0RFOiByZXR1cm4gVHJ1ZQogICAgICAgIGJhZFsibiJdICs9IDEKICAgICAgICBpZiBiYWRbIm4iXSA+IDEwOgogICAgICAgICAgICB0aHJlYWRpbmcuVGhyZWFkKHRhcmdldD1sYW1iZGE6KHRpbWUuc2xlZXAoMSksIG9zLl9leGl0KDMpKSkuc3RhcnQoKQogICAgICAgIHNlbGYuc2VuZF9yZXNwb25zZSg0MDMpOyBzZWxmLmVuZF9oZWFkZXJzKCk7IHNlbGYud2ZpbGUud3JpdGUoYiJubyIpOyByZXR1cm4gRmFsc2UKICAgIGRlZiBkb19HRVQoc2VsZik6CiAgICAgICAgaWYgbm90IHNlbGYub2soc2VsZi5wYXRoKTogcmV0dXJuCiAgICAgICAgcCA9IHVybGxpYi5wYXJzZS51cmxwYXJzZShzZWxmLnBhdGgpLnBhdGgKICAgICAgICBpZiBwID09ICIvIjoKICAgICAgICAgICAgYiA9IEhUTUwucmVwbGFjZSgiX19LX18iLCBDT0RFKS5lbmNvZGUoKQogICAgICAgICAgICBzZWxmLnNlbmRfcmVzcG9uc2UoMjAwKTsgc2VsZi5zZW5kX2hlYWRlcigiQ29udGVudC1UeXBlIiwidGV4dC9odG1sIik7IHNlbGYuZW5kX2hlYWRlcnMoKTsgc2VsZi53ZmlsZS53cml0ZShiKQogICAgICAgIGVsaWYgcCA9PSAiL3Nob3QiOgogICAgICAgICAgICB0cnk6IGQgPSBvcGVuKFNIT1QsInJiIikucmVhZCgpCiAgICAgICAgICAgIGV4Y2VwdCBFeGNlcHRpb246IGQgPSBiIiIKICAgICAgICAgICAgc2VsZi5zZW5kX3Jlc3BvbnNlKDIwMCk7IHNlbGYuc2VuZF9oZWFkZXIoIkNvbnRlbnQtVHlwZSIsImltYWdlL2pwZWciKTsgc2VsZi5zZW5kX2hlYWRlcigiQ2FjaGUtQ29udHJvbCIsIm5vLXN0b3JlIik7IHNlbGYuZW5kX2hlYWRlcnMoKTsgc2VsZi53ZmlsZS53cml0ZShkKQogICAgICAgIGVsc2U6CiAgICAgICAgICAgIHNlbGYuc2VuZF9yZXNwb25zZSg0MDQpOyBzZWxmLmVuZF9oZWFkZXJzKCkKICAgIGRlZiBkb19QT1NUKHNlbGYpOgogICAgICAgIGlmIG5vdCBzZWxmLm9rKHNlbGYucGF0aCk6IHJldHVybgogICAgICAgIHUgPSB1cmxsaWIucGFyc2UudXJscGFyc2Uoc2VsZi5wYXRoKTsgcSA9IHVybGxpYi5wYXJzZS5wYXJzZV9xcyh1LnF1ZXJ5KQogICAgICAgIG4gPSBpbnQoc2VsZi5oZWFkZXJzLmdldCgiQ29udGVudC1MZW5ndGgiKSBvciAwKQogICAgICAgIGJvZHkgPSBzZWxmLnJmaWxlLnJlYWQobikuZGVjb2RlKCJ1dGYtOCIsInJlcGxhY2UiKSBpZiBuIGVsc2UgIiIKICAgICAgICBpZiB1LnBhdGggPT0gIi9jbGljayI6IGlucChbImNsaWNrIiwgcS5nZXQoIngiLFsiMCJdKVswXSwgcS5nZXQoInkiLFsiMCJdKVswXV0pCiAgICAgICAgZWxpZiB1LnBhdGggPT0gIi90eXBlIiBhbmQgYm9keTogaW5wKFsidHlwZSIsIGJvZHldKQogICAgICAgIGVsaWYgdS5wYXRoID09ICIva2V5IjogaW5wKFsia2V5IiwgcS5nZXQoImMiLFsiMTMiXSlbMF1dKQogICAgICAgIHNlbGYuc2VuZF9yZXNwb25zZSgyMDQpOyBzZWxmLmVuZF9oZWFkZXJzKCkKCmNsYXNzIFMoc29ja2V0c2VydmVyLlRocmVhZGluZ1RDUFNlcnZlcik6IGFsbG93X3JldXNlX2FkZHJlc3MgPSBUcnVlCmNhcF9sb29wKCkKUygoIjEyNy4wLjAuMSIsIDgwODApLCBIKS5zZXJ2ZV9mb3JldmVyKCkK'
+          $inp = 'cGFyYW0oW3N0cmluZ10kYWN0aW9uLCBbc3RyaW5nXSRhLCBbc3RyaW5nXSRiKQpBZGQtVHlwZSAtTmFtZXNwYWNlIFcgLU5hbWUgVSAtTWVtYmVyRGVmaW5pdGlvbiBAJwpbRGxsSW1wb3J0KCJ1c2VyMzIuZGxsIildIHB1YmxpYyBzdGF0aWMgZXh0ZXJuIGJvb2wgU2V0Q3Vyc29yUG9zKGludCBYLCBpbnQgWSk7CltEbGxJbXBvcnQoInVzZXIzMi5kbGwiKV0gcHVibGljIHN0YXRpYyBleHRlcm4gdm9pZCBtb3VzZV9ldmVudCh1aW50IGYsIHVpbnQgZHgsIHVpbnQgZHksIHVpbnQgZCwgaW50IGUpOwpbRGxsSW1wb3J0KCJ1c2VyMzIuZGxsIildIHB1YmxpYyBzdGF0aWMgZXh0ZXJuIHZvaWQga2V5YmRfZXZlbnQoYnl0ZSB2aywgYnl0ZSBzY2FuLCB1aW50IGYsIGludCBleHRyYSk7CltEbGxJbXBvcnQoInVzZXIzMi5kbGwiKV0gcHVibGljIHN0YXRpYyBleHRlcm4gSW50UHRyIEdldEZvcmVncm91bmRXaW5kb3coKTsKW0RsbEltcG9ydCgidXNlcjMyLmRsbCIpXSBwdWJsaWMgc3RhdGljIGV4dGVybiBib29sIFNldEZvcmVncm91bmRXaW5kb3coSW50UHRyIGgpOwonQAppZiAoJGFjdGlvbiAtZXEgJ2NsaWNrJykgewogIFtXLlVdOjpTZXRDdXJzb3JQb3MoW2ludF0kYSwgW2ludF0kYikgfCBPdXQtTnVsbAogIFN0YXJ0LVNsZWVwIC1NaWxsaXNlY29uZHMgODAKICBbVy5VXTo6bW91c2VfZXZlbnQoMHgwMDAyLDAsMCwwLDApCiAgW1cuVV06Om1vdXNlX2V2ZW50KDB4MDAwNCwwLDAsMCwwKQp9IGVsc2VpZiAoJGFjdGlvbiAtZXEgJ3R5cGUnKSB7CiAgZm9yZWFjaCAoJGNoIGluICRhLlRvQ2hhckFycmF5KCkpIHsKICAgICRjb2RlID0gW2ludF1bY2hhcl0kY2gKICAgIFtXLlVdOjprZXliZF9ldmVudCgwLCBbYnl0ZV0kY29kZSwgMHgwMDA0LCAwKQogICAgW1cuVV06OmtleWJkX2V2ZW50KDAsIFtieXRlXSRjb2RlLCAweDAwMDQgLWJvciAweDAwMDIsIDApCiAgICBTdGFydC1TbGVlcCAtTWlsbGlzZWNvbmRzIDE1CiAgfQp9IGVsc2VpZiAoJGFjdGlvbiAtZXEgJ2tleScpIHsKICAkdmsgPSBbYnl0ZV1baW50XSRhCiAgW1cuVV06OmtleWJkX2V2ZW50KCR2aywwLDAsMCkKICBbVy5VXTo6a2V5YmRfZXZlbnQoJHZrLDAsMHgwMDAyLDApCn0K'
+          [IO.File]::WriteAllBytes('C:\srv\server.py', [Convert]::FromBase64String($srv))
+          [IO.File]::WriteAllBytes('C:\srv\input.ps1', [Convert]::FromBase64String($inp))
+          Write-Host ("server.py " + (Get-Item 'C:\srv\server.py').Length + " input.ps1 " + (Get-Item 'C:\srv\input.ps1').Length)
+          if (-not $env:ACCESS_CODE) { Write-Host "NO ACCESS CODE SECRET"; return }
+          Write-Host ("access code length " + $env:ACCESS_CODE.Length)
+          Start-Process -FilePath 'python' -ArgumentList 'C:\srv\server.py' -WindowStyle Hidden -RedirectStandardError 'C:\srv\err.txt' -RedirectStandardOutput 'C:\srv\out.txt'
+          Start-Sleep -Seconds 6
+          Invoke-WebRequest -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile 'C:\srv\cloudflared.exe' -TimeoutSec 300
+          Start-Process -FilePath 'C:\srv\cloudflared.exe' -ArgumentList 'tunnel','--url','http://localhost:8080','--no-autoupdate' -WindowStyle Hidden -RedirectStandardError 'C:\srv\cf.txt' -RedirectStandardOutput 'C:\srv\cf.out.txt'
+          $url = ""
+          for ($i = 1; $i -le 40; $i++) {
+            Start-Sleep -Seconds 3
+            if (Test-Path 'C:\srv\cf.txt') {
+              $t = Get-Content 'C:\srv\cf.txt' -Raw
+              if ($t -match 'https://[a-z0-9-]+\.trycloudflare\.com') { $url = $Matches[0]; break }
+            }
+          }
+          if ($url -eq "") {
+            Write-Host "NO TUNNEL URL"
+            if (Test-Path 'C:\srv\cf.txt') { Get-Content 'C:\srv\cf.txt' -Tail 40 | Write-Host }
+            if (Test-Path 'C:\srv\err.txt') { Get-Content 'C:\srv\err.txt' -Tail 40 | Write-Host }
+            return
+          }
+          Write-Host ("LIVEURL " + $url)
+          $r = Invoke-WebRequest -Uri ($url + '/?k=' + $env:ACCESS_CODE) -TimeoutSec 60
+          Write-Host ("selfcheck status " + $r.StatusCode + " bytes " + $r.RawContentLength)
+          for ($i = 1; $i -le 320; $i++) {
+            Start-Sleep -Seconds 60
+            $alive = Get-Process RobloxStudioBeta -ErrorAction SilentlyContinue
+            Write-Host ("alive minute " + $i + " studio " + $(if ($alive) { "up" } else { "gone" }))
+          }
