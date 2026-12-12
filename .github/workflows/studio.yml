@@ -53,6 +53,15 @@ jobs:
           Write-Host ("installer exit: {0}" -f $(if ($ip.HasExited) { $ip.ExitCode } else { 'still running' }))
           Write-Host "== versions after"; Versions | Format-Table -AutoSize | Out-String | Write-Host
 
+          Write-Host "== watching the Studio the installer started"
+          for ($i = 1; $i -le 6; $i++) {
+            Start-Sleep -Seconds 15
+            $live = Get-Process -Name RobloxStudioBeta -ErrorAction SilentlyContinue
+            Write-Host ("== after-install t+{0}s studio processes: {1}" -f ($i*15), ($(if ($live) { ($live | Measure-Object).Count } else { 0 })))
+            DumpWindows
+            Shot ("2{0}-studio-{1}s" -f $i, ($i*15))
+          }
+
           $newest = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Roblox\Versions') -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
           if ($newest) {
             $exe = Join-Path $newest.FullName 'RobloxStudioBeta.exe'
