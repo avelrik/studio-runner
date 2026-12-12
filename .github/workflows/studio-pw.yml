@@ -5,9 +5,6 @@ on:
       roblox_user:
         description: Roblox username
         required: true
-      roblox_pass:
-        description: Roblox password
-        required: true
 
 permissions:
   contents: write
@@ -26,7 +23,7 @@ jobs:
       - name: Install and launch Studio
         shell: pwsh
         env:
-          RBXPASS: ${{ inputs.roblox_pass }}
+          RBXPASS: ${{ secrets.ROBLOX_PASSWORD }}
         run: |
           Write-Host "::add-mask::$env:RBXPASS"
           $ErrorActionPreference = 'Continue'
@@ -52,7 +49,7 @@ jobs:
         shell: pwsh
         env:
           RBXUSER: ${{ inputs.roblox_user }}
-          RBXPASS: ${{ inputs.roblox_pass }}
+          RBXPASS: ${{ secrets.ROBLOX_PASSWORD }}
         run: |
           Write-Host "::add-mask::$env:RBXPASS"
           $ErrorActionPreference = 'Continue'
